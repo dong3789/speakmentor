@@ -14,8 +14,8 @@ export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   try {
     if (body.action === "finish" && body.session_id) {
-      await finishSession(String(body.session_id));
-      recordActivity("session_bonus", user.id).catch(() => {});
+      const firstFinish = await finishSession(String(body.session_id), user.id);
+      if (firstFinish) recordActivity("session_bonus", user.id).catch(() => {});
       return NextResponse.json({ ok: true });
     }
     if (isDemoUser(user)) {

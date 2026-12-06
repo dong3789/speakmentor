@@ -6,7 +6,7 @@ import { saveUserAudio, synthesizeSpeech } from "./tts";
 import { callTutor, TutorResult } from "./tutor";
 import { localTutor } from "./local-tutor";
 import { evaluateTurn } from "./jev";
-import { addPhrases, addTurn, cleanupOldAudio, createSession, getLastTurn, getTutorMemory, recordActivity } from "./store";
+import { addPhrases, addTurn, canUseSession, cleanupOldAudio, createSession, getLastTurn, getTutorMemory, recordActivity } from "./store";
 
 // One full turn of the loop:
 //   mic audio -> STT -> tutor (one structured JSON call) -> TTS -> persist
@@ -91,6 +91,8 @@ export async function handleTurn(form: FormData, userId: string) {
   const audioBlob = audio && typeof audio === "object" && "arrayBuffer" in audio && (audio as Blob).size > 0 ? (audio as Blob) : null;
 
   let sessionId = String(form.get("session_id") || "");
+  // Never write a turn into someone else's session.
+  if (sessionId && !(await canUseSession(sessionId, userId))) sessionId = "";
   if (!sessionId) sessionId = await createSession(topic, level, userId);
 
   // 1. STT (typed transcript is the no-mic / no-key fallback)

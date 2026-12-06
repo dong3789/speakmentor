@@ -464,14 +464,26 @@ export async function createSession(topic: string, level: string, userId: string
   return id;
 }
 
-export async function finishSession(id: string): Promise<void> {
+// Marks a session finished. When userId is given, only the owner can finish
+// it. Returns true only the first time a session is finished, so callers can
+// award a one-time bonus.
+export async function finishSession(id: string, userId?: string): Promise<boolean> {
   const db = await load();
   const s = db.sessions.find((x) => x.id === id);
-  if (s) {
-    s.ended_at = new Date().toISOString();
-    s.turn_count = db.turns.filter((t) => t.session_id === id).length;
-    await save();
-  }
+  if (!s) return false;
+  if (userId && s.user_id && s.user_id !== userId) return false;
+  const firstFinish = !s.ended_at;
+  s.ended_at = new Date().toISOString();
+  s.turn_count = db.turns.filter((t) => t.session_id === id).length;
+  await save();
+  return firstFinish;
+}
+
+// True when the session is missing locally or belongs to userId.
+export async function canUseSession(id: string, userId: string): Promise<boolean> {
+  const db = await load();
+  const s = db.sessions.find((x) => x.id === id);
+  return !s || !s.user_id || s.user_id === userId;
 }
 
 export async function addTurn(sessionId: string, turn: Omit<TurnRow, "id" | "created_at" | "session_id">): Promise<string> {
@@ -594,11 +606,13 @@ function sm2Next(p: { ease: number; interval_days: number }, correct: boolean) {
 }
 
 export async function markPhrase(id: string, correct: boolean, userId?: string): Promise<void> {
-  await recordActivity(correct ? "review_correct" : "review_again", userId);
   const now = new Date();
   const db = await load();
   const p = db.phrases.find((x) => x.id === id);
-  if (p) {
+  if (!p) return;
+  if (userId && p.user_id && p.user_id !== userId) return;
+  await recordActivity(correct ? "review_correct" : "review_again", userId);
+  {
     p.times_seen += 1;
     if (correct) p.times_correct += 1;
     p.last_used = now.toISOString();
@@ -695,14 +709,15 @@ export async function getGamification(userId?: string) {
   const { level, into, span } = levelFromXp(meta.xp);
   const today = kstDate();
   const mine = db.activity.filter((a) => (a.user_id ?? "legacy") === uid);
-  const todayActivity = mine.filter((a) => a.created_at.slice(0, 10) === today);
+  const kstDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" });
+  const todayActivity = mine.filter((a) => kstDay(a.created_at) === today);
   const todayReviews = todayActivity.filter((a) => a.type === "review_correct" || a.type === "review_again").length;
   const todayTurns = todayActivity.filter((a) => a.type === "turn").length;
 
   const last7: { date: string; reviews: number; turns: number }[] = [];
   for (let i = 6; i >= 0; i--) {
     const date = kstDate(-i);
-    const day = mine.filter((a) => a.created_at.slice(0, 10) === date);
+    const day = mine.filter((a) => kstDay(a.created_at) === date);
     last7.push({
       date,
       reviews: day.filter((a) => a.type === "review_correct" || a.type === "review_again").length,
